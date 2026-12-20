@@ -105,7 +105,7 @@ def discord_payload(report: dict, mention: str | None, link: str | None) -> dict
 _WEBHOOK = re.compile(r"((?:ptb\.|canary\.)?discord(?:app)?\.com/api/webhooks/\d+/[\w-]+)")
 
 
-def webhook_url(value: str | None) -> str | None:
+def webhook_url(value: str | None, name: str = "DISCORD_REPORT_WEBHOOK") -> str | None:
     """The webhook as pasted into a container setting. Its address is found anywhere in the value, so quotes, a
     missing https://, invisible characters copied along with it (seen on Unraid) or just "<id>/<token>" all work;
     anything else is refused with a log line saying so."""
@@ -121,12 +121,12 @@ def webhook_url(value: str | None) -> str | None:
         bare = re.search(r"(\d{5,})/([\w-]{20,})", v)
         url = f"https://discord.com/api/webhooks/{bare.group(1)}/{bare.group(2)}" if bare else None
     if not url:
-        log.warning("DISCORD_REPORT_WEBHOOK isn't a webhook URL (it should look like "
-                    "https://discord.com/api/webhooks/<id>/<token>); reports won't reach Discord")
+        log.warning("%s isn't a webhook URL (it should look like "
+                    "https://discord.com/api/webhooks/<id>/<token>); nothing will reach Discord", name)
         return None
     if not v.startswith(url):
-        log.info("DISCORD_REPORT_WEBHOOK had %d extra character(s) around the address; using the address", len(v) - len(url))
-    log.info("Reports go to a Discord webhook (%s/…)", url.rsplit("/", 1)[0])
+        log.info("%s had %d extra character(s) around the address; using the address", name, len(v) - len(url))
+    log.info("%s posts to a Discord webhook (%s/…)", name, url.rsplit("/", 1)[0])
     return url
 
 

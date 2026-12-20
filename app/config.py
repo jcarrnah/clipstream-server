@@ -58,6 +58,12 @@ class Settings:
     wrapped_opens: str = field(default_factory=lambda: _env("WRAPPED_OPENS", "12-01"))
     wrapped_preview: bool = field(default_factory=lambda: (_env("WRAPPED_PREVIEW") or "").lower() in ("1", "true", "yes"))
 
+    # Leaving soon (app/leaving.py): on with the watch history plus Sonarr or Radarr; LEAVING_SOON=false turns it off.
+    # The Discord webhook (optional) gets the list, and CLIPSTREAM_WEB_URL is where its title links to.
+    leaving_soon: bool = field(default_factory=lambda: (_env("LEAVING_SOON") or "true").lower() in ("1", "true", "yes"))
+    discord_leaving_webhook: str | None = field(default_factory=lambda: _env("DISCORD_LEAVING_WEBHOOK"))
+    web_url: str | None = field(default_factory=lambda: _env("CLIPSTREAM_WEB_URL", "https://watch.clipp-y.com"))
+
     # Where listings without an explicit zone (e.g. "7pm Devils at Rangers") are assumed to be.
     local_timezone: str = field(default_factory=lambda: _env("LOCAL_TIMEZONE", "America/New_York"))
 
@@ -85,6 +91,10 @@ class Settings:
     @property
     def history_enabled(self) -> bool:
         return bool(self.jellyfin_api_key and self.history_db)
+
+    @property
+    def leaving_enabled(self) -> bool:
+        return self.leaving_soon and self.history_enabled and self.calendar_enabled
 
     @property
     def calendar_enabled(self) -> bool:

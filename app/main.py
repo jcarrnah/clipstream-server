@@ -3,6 +3,7 @@ behind Jellyfin sign-in."""
 from __future__ import annotations
 
 import logging
+import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 
@@ -21,6 +22,7 @@ from .livetv import LiveTv
 from .stalls import PlaybackStalls, Stalls
 from .reports import Reports
 from .history import History
+from .leaving import Leaving, LeavingError
 from .wrapped import Wrapped
 from .auth import _token
 from . import streams
@@ -51,6 +53,10 @@ async def lifespan(app: FastAPI):
         app.state.history.start()
         app.state.wrapped = Wrapped(app.state.history, settings.local_timezone, settings.wrapped_opens,
                                     settings.wrapped_preview)
+    app.state.leaving = None
+    if settings.leaving_enabled:
+        app.state.leaving = Leaving(settings, app.state.history, app.state.seerr)
+        app.state.leaving.start()
     dispatcharr = None
     if settings.livetv_enabled:
         dispatcharr = Dispatcharr(settings.dispatcharr_url, settings.dispatcharr_username, settings.dispatcharr_password)
@@ -60,6 +66,8 @@ async def lifespan(app: FastAPI):
     log.info("ready: livetv=%s calendar=%s requests=%s history=%s", settings.livetv_enabled, settings.calendar_enabled,
              settings.requests_enabled, settings.history_enabled)
     yield
+    if app.state.leaving:
+        await app.state.leaving.stop()
     if app.state.history:
         await app.state.history.stop()
     if app.state.upgrades:
@@ -112,7 +120,8 @@ async def health():
         "name": "clipstream-server", "version": __version__,
         "features": {"livetv": lt is not None, "calendar": cal is not None, "upgrades": app.state.upgrades is not None,
                      "requests": app.state.seerr is not None, "reports": True,
-                     "playbackStalls": True, "wrapped": app.state.wrapped is not None},
+                     "playbackStalls": True, "wrapped": app.state.wrapped is not None,
+                     "leaving": app.state.leaving is not None},
         "history": app.state.history.counts() if app.state.history else None,
         "livetv": {"channels": len(lt.channels), "channelsAt": lt.channels_at, "guideAt": lt.guide_at,
                    "lineup": lt.lineup.status if lt.lineup else None} if lt else None,
@@ -237,6 +246,87 @@ async def wrapped_seen(body: dict = Body(...), user: dict = Depends(current_user
         raise HTTPException(400, "state is opened or dismissed")
     w.mark_seen(user["id"], int(body.get("year") or datetime.now().year), state)
     return {"ok": True}
+
+
+def _leaving(admin: dict | None = None) -> Leaving:
+    """Leaving soon; given a caller, only if they're an admin."""
+    if app.state.leaving is None:
+        raise HTTPException(404, "Leaving soon isn't set up on this server")
+    if admin is not None and not admin.get("admin"):
+        raise HTTPException(403, "Only admins can change the Leaving soon list")
+    return app.state.leaving
+
+
+async def _leaving_call(call):
+    try:
+        return await call
+    except LeavingError as e:
+        raise HTTPException(e.status, str(e))
+    except httpx.HTTPError as e:
+        log.warning("leaving soon: %s", e)
+        raise HTTPException(502, "Jellyfin, Sonarr or Radarr didn't answer")
+
+
+@app.get("/api/leaving")
+async def leaving_list(request: Request, user: dict = Depends(current_user)):
+    """Titles up for a vote (and those kept this round): only ones the caller can see in Jellyfin. Admins also get the
+    ones whose time is up (state "expired")."""
+    leaving = _leaving()
+    now = time.time()
+    rows = leaving.current(now, bool(user.get("admin")))
+    if rows and user.get("id"):
+        token = _token(request.headers.get("authorization"), request.headers.get("x-emby-token"),
+                       request.query_params.get("api_key"))
+        r = await app.state.jellyfin.get("/Items", params={"userId": user["id"], "Ids": ",".join(x["item_id"] for x in rows)},
+                                         headers={"Authorization": f'MediaBrowser Token="{token}"'})
+        if not r.is_success:
+            raise HTTPException(502, "Jellyfin didn't answer")
+        visible = {i["Id"] for i in r.json().get("Items") or []}
+        rows = [x for x in rows if x["item_id"] in visible]
+    return {"admin": bool(user.get("admin")), "items": [leaving.shape(x, now, user) for x in rows]}
+
+
+@app.post("/api/leaving")
+async def leaving_add(body: dict = Body(...), user: dict = Depends(current_user)):
+    """Admins: put titles up for a vote ({"itemIds": [...], "days": 14 | 30 | 60})."""
+    leaving = _leaving(user)
+    now = time.time()
+    rows = await _leaving_call(leaving.add([str(i) for i in body.get("itemIds") or []], body.get("days") or 30, now))
+    return {"items": [leaving.shape(x, now, user) for x in rows]}
+
+
+@app.get("/api/leaving/suggestions")
+async def leaving_suggestions(user: dict = Depends(current_user)):
+    """Admins: titles nobody has watched in a year, biggest first."""
+    return {"items": await _leaving_call(_leaving(user).suggestions(time.time()))}
+
+
+@app.post("/api/leaving/dismiss")
+async def leaving_dismiss(body: dict = Body(...), user: dict = Depends(current_user)):
+    """Admins: don't suggest this title for a year ({"itemId": ...})."""
+    await _leaving_call(_leaving(user).dismiss(str(body.get("itemId") or ""), time.time()))
+    return {"ok": True}
+
+
+@app.post("/api/leaving/{id_}/{action}")
+async def leaving_act(id_: str, action: str, request: Request, user: dict = Depends(current_user)):
+    """keep (whoever can see the title; admins also after the time is up) and undo (whoever kept it). Admins: remove
+    (off the list) and delete (files and all, once its time is up)."""
+    now = time.time()
+    if action in ("keep", "undo"):
+        leaving = _leaving()
+        if user.get("id") and id_ not in {i["id"] for i in (await leaving_list(request, user))["items"]}:
+            raise HTTPException(404, "That title isn't up for a vote")
+        return leaving.shape(await _leaving_call(getattr(leaving, action)(id_, user, now)), now, user)
+    leaving = _leaving(user)
+    if action == "remove":
+        await _leaving_call(leaving.remove(id_, now))
+        return {"ok": True}
+    if action == "delete":
+        if not user.get("id"):
+            raise HTTPException(403, "Sign in as an admin user to delete (not with an API key)")
+        return await _leaving_call(leaving.delete(id_, user, now))
+    raise HTTPException(404)
 
 
 @app.get("/api/livetv/stream/{uuid}")

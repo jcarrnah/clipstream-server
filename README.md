@@ -47,6 +47,24 @@ Each year-in-review slide has an `id` and any of `kicker`, `value` + `unit` (the
 `items` (`label`, `value`, optional `share` 0-1), `posterId` and `backdropId` (Jellyfin item ids). The server writes
 the words; the apps lay out whatever fields are there.
 
+## Leaving soon
+
+On when the watch history (`JELLYFIN_API_KEY` + `HISTORY_DB`) and Sonarr or Radarr are set; `LEAVING_SOON=false` turns it
+off. Admins put titles up for a vote; one vote, or watching it for five minutes, keeps a title for a year. Nothing is
+deleted by itself: once the time is up an admin deletes it (through Sonarr/Radarr, files included) or keeps it.
+
+| Endpoint | |
+|---|---|
+| `GET /api/leaving` | Titles up for a vote or kept this round, as far as the caller can see them in Jellyfin |
+| `POST /api/leaving/{id}/keep`, `.../undo` | Keep a title; take your own vote back |
+| `GET /api/leaving/suggestions` | Admins: not watched in a year, biggest first (no favorites or Watch later titles) |
+| `POST /api/leaving` | Admins: `{"itemIds": [...], "days": 14 \| 30 \| 60}` |
+| `POST /api/leaving/dismiss` | Admins: `{"itemId": ...}` isn't suggested for a year |
+| `POST /api/leaving/{id}/remove`, `.../delete` | Admins: take it off the list; delete it once its time is up |
+
+`DISCORD_LEAVING_WEBHOOK` (optional) posts each round to a channel, edits the list as votes come in, reminds three days
+before the end and posts the result. `CLIPSTREAM_WEB_URL` is where it links (default `https://watch.clipp-y.com`).
+
 ## Categories
 
 The defaults are in [`app/categories.py`](app/categories.py). A channel appears in every category whose rule
