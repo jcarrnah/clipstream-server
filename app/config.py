@@ -36,6 +36,10 @@ class Settings:
     radarr_url: str | None = field(default_factory=lambda: _env("RADARR_URL"))
     radarr_api_key: str | None = field(default_factory=lambda: _env("RADARR_API_KEY"))
 
+    # Finish Sonarr imports that only wait for a click (app/autoimport.py). Changes the library, so it's opt-in.
+    sonarr_auto_import: bool = field(
+        default_factory=lambda: (_env("SONARR_AUTO_IMPORT") or "").lower() in ("1", "true", "yes"))
+
     # Requests (optional): Jellyseerr / Seerr, acting as each signed-in Jellyfin user with the admin API key.
     seerr_url: str | None = field(default_factory=lambda: _env("SEERR_URL") or _env("JELLYSEERR_URL"))
     seerr_api_key: str | None = field(default_factory=lambda: _env("SEERR_API_KEY") or _env("JELLYSEERR_API_KEY"))
@@ -83,6 +87,10 @@ class Settings:
     @property
     def livetv_enabled(self) -> bool:
         return bool(self.dispatcharr_url and self.dispatcharr_username and self.dispatcharr_password)
+
+    @property
+    def auto_import_enabled(self) -> bool:
+        return bool(self.sonarr_auto_import and self.sonarr_url and self.sonarr_api_key)
 
     @property
     def requests_enabled(self) -> bool:

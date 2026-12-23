@@ -65,6 +65,13 @@ deleted by itself: once the time is up an admin deletes it (through Sonarr/Radar
 `DISCORD_LEAVING_WEBHOOK` (optional) posts each round to a channel, edits the list as votes come in, reminds three days
 before the end and posts the result. `CLIPSTREAM_WEB_URL` is where it links (default `https://watch.clipp-y.com`).
 
+## Stuck Sonarr imports
+
+`SONARR_AUTO_IMPORT=true` (off by default) finishes downloads that sit in Sonarr's queue only because it couldn't read
+the name, like `Kingdom S4 - 04` or a release named with two titles. Every 5 minutes it imports a download that has waited
+10 minutes, was grabbed for one episode, holds one video file, names only that show and that episode, and that Sonarr has
+no other objection to. Packs, non-upgrades and anything unclear stay in the queue; the log says why. It never deletes.
+
 ## Categories
 
 The defaults are in [`app/categories.py`](app/categories.py). A channel appears in every category whose rule

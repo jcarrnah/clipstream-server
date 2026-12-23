@@ -13,6 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from . import __version__, categories
 from .auth import current_user
+from .autoimport import AutoImport
 from .calendar import Calendar
 from .requests import RequestError, Seerr
 from .upgrades import Upgrades
@@ -43,6 +44,9 @@ async def lifespan(app: FastAPI):
     app.state.upgrades = Upgrades(settings) if settings.calendar_enabled else None
     if app.state.upgrades:
         app.state.upgrades.start()
+    app.state.auto_import = AutoImport(settings) if settings.auto_import_enabled else None
+    if app.state.auto_import:
+        app.state.auto_import.start()
     app.state.seerr = Seerr(settings) if settings.requests_enabled else None
     app.state.reports = Reports(settings.discord_report_webhook, settings.discord_report_mention,
                                 settings.jellyfin_public_url, settings.reports_file)
@@ -70,6 +74,8 @@ async def lifespan(app: FastAPI):
         await app.state.leaving.stop()
     if app.state.history:
         await app.state.history.stop()
+    if app.state.auto_import:
+        await app.state.auto_import.stop()
     if app.state.upgrades:
         await app.state.upgrades.stop()
     if app.state.seerr:
@@ -121,7 +127,8 @@ async def health():
         "features": {"livetv": lt is not None, "calendar": cal is not None, "upgrades": app.state.upgrades is not None,
                      "requests": app.state.seerr is not None, "reports": True,
                      "playbackStalls": True, "wrapped": app.state.wrapped is not None,
-                     "leaving": app.state.leaving is not None},
+                     "leaving": app.state.leaving is not None,
+                     "autoImport": app.state.auto_import is not None},
         "history": app.state.history.counts() if app.state.history else None,
         "livetv": {"channels": len(lt.channels), "channelsAt": lt.channels_at, "guideAt": lt.guide_at,
                    "lineup": lt.lineup.status if lt.lineup else None} if lt else None,
